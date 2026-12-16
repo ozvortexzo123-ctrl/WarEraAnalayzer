@@ -38,7 +38,7 @@ function blobKV(blob) {
   const P = (k) => 'kv/' + encodeURIComponent(k) + '.json';
   const SP = (k) => 'set/' + encodeURIComponent(k) + '/';
   async function read(pathname) {
-    const r = await blob.get(pathname, { access: 'private' });
+  const r = await blob.get(pathname, { access: 'private', useCache: false });
     if (!r || r.statusCode !== 200) return null;
     try { return JSON.parse(await new Response(r.stream).text()); } catch (_) { return null; }
   }
