@@ -3,6 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "description": "WarEra Analyzer - local website with token-safe proxy",
-  "scripts": { "start": "node server.js", "test": "node --test test/engine.test.js test/server.test.js" },
-  "engines": { "node": ">=18" }
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/engine.test.js test/server.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@vercel/blob": "^2.3.0"
+  }
 }

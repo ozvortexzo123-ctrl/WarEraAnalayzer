@@ -9,6 +9,7 @@ function createKV(opts) {
   const url = opts.url || process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
   const token = opts.token || process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
   if (url && token) return remoteKV(url.replace(/\/$/, ''), token);
+  if (opts.blob || process.env.BLOB_READ_WRITE_TOKEN) return blobKV(opts.blob || require('@vercel/blob'));
   return localKV(opts.dir || path.join(__dirname, 'data'));
 }
 
@@ -29,6 +30,40 @@ function remoteKV(url, token) {
     sadd: async (k, m) => { await cmd(['SADD', k, m]); },
     smembers: async (k) => (await cmd(['SMEMBERS', k])) || [],
     mget: async (keys) => (keys.length ? ((await cmd(['MGET', ...keys])) || []).map(parse) : [])
+  };
+}
+
+/* Vercel Blob (private store) backend: one small JSON blob per key; sets are one blob per member (no write races). */
+function blobKV(blob) {
+  const P = (k) => 'kv/' + encodeURIComponent(k) + '.json';
+  const SP = (k) => 'set/' + encodeURIComponent(k) + '/';
+  async function read(pathname) {
+    const r = await blob.get(pathname, { access: 'private' });
+    if (!r || r.statusCode !== 200) return null;
+    try { return JSON.parse(await new Response(r.stream).text()); } catch (_) { return null; }
+  }
+  const write = (pathname, obj, overwrite) => blob.put(pathname, JSON.stringify(obj), { access: 'private', contentType: 'application/json', allowOverwrite: overwrite, addRandomSuffix: false });
+  async function live(k) {
+    const e = await read(P(k)); if (!e) return null;
+    if (e.exp && e.exp < Date.now()) { blob.del(P(k)).catch(() => {}); return null; }
+    return e;
+  }
+  return {
+    remote: true,
+    get: async (k) => { const e = await live(k); return e ? e.v : null; },
+    set: async (k, v, ttlSec) => { await write(P(k), { v, exp: ttlSec ? Date.now() + ttlSec * 1000 : 0 }, true); },
+    setnx: async (k, v) => {
+      if (await live(k)) return false;
+      try { await write(P(k), { v, exp: 0 }, false); return true; } catch (e) { if (/exist/i.test(String(e && e.message))) return false; throw e; }
+    },
+    del: async (k) => { await blob.del(P(k)); },
+    sadd: async (k, m) => { await write(SP(k) + encodeURIComponent(m), { m }, true); },
+    smembers: async (k) => {
+      const out = []; let cursor;
+      do { const r = await blob.list({ prefix: SP(k), cursor, limit: 1000 }); for (const b of r.blobs) out.push(decodeURIComponent(b.pathname.slice(SP(k).length).replace(/\.json$/, ''))); cursor = r.hasMore ? r.cursor : null; } while (cursor);
+      return out;
+    },
+    mget: async (keys) => Promise.all(keys.map(async (k) => { const e = await live(k); return e ? e.v : null; }))
   };
 }
 
