@@ -401,6 +401,13 @@ async function handle(req, res) {
     if (req.method === 'GET' && url.pathname === '/api/me') {
       const g = await gate(req, res); if (!g) return; return send(res, 200, { ok: true, me: await me(g.sess) });
     }
+    if (req.method === 'POST' && url.pathname === '/api/stats') { // own daily snapshots + record today's (read-only toward WarEra)
+      const g = await gate(req, res); if (!g) return;
+      let warning = null, list;
+      try { const full = await trpc('user.getUserById', { userId: g.sess.userId }, g.sess.token, [], 'Profile'); list = (await store.recordSnapshot(g.sess.userId, full)).list; }
+      catch (e) { if (e && e.kind === 'invalid_token') return fail(e); warning = 'Could not refresh today\'s snapshot: ' + (e && e.message ? e.message : 'unknown error'); list = await store.getSnapshots(g.sess.userId); }
+      return send(res, 200, { ok: true, today: new Date().toISOString().slice(0, 10), snapshots: list, warning });
+    }
     if (req.method === 'POST' && url.pathname === '/api/mu') {
       const g = await gate(req, res); if (!g) return;
       const b = await readBody(req);

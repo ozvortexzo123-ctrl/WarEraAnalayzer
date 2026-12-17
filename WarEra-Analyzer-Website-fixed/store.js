@@ -41,6 +41,24 @@ function createStore(kv) {
     return users.map((u) => ({ userId: u.userId, username: u.username, avatarUrl: u.avatarUrl, countryName: u.countryName, role: u.userId === fid ? 'founder' : (u.role === 'admin' ? 'admin' : 'member'), banned: u.userId !== fid && !!u.banned, firstSeen: u.firstSeen, lastSeen: u.lastSeen }))
       .sort((a, b) => rank[a.role] - rank[b.role] || a.username.localeCompare(b.username));
   }
-  return { register, roleOf, isFounder, mayBeFounder, isBanned, countryAllowed, isProtected, setProtected, setBan, setAdmin, setCountry, listUsers, founderId, getUser, norm };
+  /* ---- daily snapshots of a player's own stats (the game API has no history, so we keep one point per UTC day) ---- */
+  const SNAP_MAX = 400;
+  const dayOf = (d) => d.toISOString().slice(0, 10);
+  function snapshotPoint(full, now) {
+    now = now || new Date(); const r = (full && full.rankings) || {};
+    const rv = (k) => (r[k] && typeof r[k].value === 'number' && isFinite(r[k].value) ? r[k].value : null);
+    const sc = full && full.stats && typeof full.stats.damagesCount === 'number' ? full.stats.damagesCount : null;
+    return { d: dayOf(now), t: now.toISOString(), dmg: sc !== null ? sc : rv('userDamages'), wk: rv('weeklyUserDamages'), wealth: rv('userWealth'), bounty: rv('userBounty') };
+  }
+  const getSnapshots = async (id) => { const a = await kv.get('snap:' + id); return Array.isArray(a) ? a : []; };
+  async function recordSnapshot(id, full, now) {
+    const p = snapshotPoint(full, now);
+    if (p.dmg === null && p.wealth === null && p.bounty === null && p.wk === null) return { list: await getSnapshots(id), recorded: false };
+    let list = await getSnapshots(id); const i = list.findIndex((x) => x.d === p.d);
+    if (i >= 0) list[i] = p; else list.push(p); // same day -> replace (no duplicates)
+    list.sort((a, b) => (a.d < b.d ? -1 : 1)); if (list.length > SNAP_MAX) list = list.slice(-SNAP_MAX);
+    await kv.set('snap:' + id, list); return { list, recorded: true };
+  }
+  return { snapshotPoint, getSnapshots, recordSnapshot, register, roleOf, isFounder, mayBeFounder, isBanned, countryAllowed, isProtected, setProtected, setBan, setAdmin, setCountry, listUsers, founderId, getUser, norm };
 }
 module.exports = { createStore, FOUNDER_USERNAME, PROTECTED_COUNTRIES, norm };
