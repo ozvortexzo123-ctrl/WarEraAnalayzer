@@ -188,7 +188,7 @@
         chart, h('div', { class: 'sd-note', text: na }));
       function draw() {
         const pts = lastDays(all, st.range, today); sub.textContent = `Last ${st.range} days – Total net worth.`;
-        const cur = all.length ? all[all.length - 1].v : null; big.replaceChildren(h('span', { text: compact(cur) }), (() => { const p = pctChange(pts); return p === null ? null : h('span', { class: 'sd-delta ' + (p >= 0 ? 'up' : 'dn'), text: (p >= 0 ? '+' : '') + p.toFixed(1) + '%' }); })());
+        const cur = all.length ? all[all.length - 1].v : null; big.replaceChildren(...[h('span', { text: compact(cur) }), (() => { const p = pctChange(pts); return p === null ? null : h('span', { class: 'sd-delta ' + (p >= 0 ? 'up' : 'dn'), text: (p >= 0 ? '+' : '') + p.toFixed(1) + '%' }); })()].filter(Boolean));
         fade(chart);
         if (!all.length) chart.replaceChildren(empty('Wealth data not available', 'The game did not return a wealth value for this account.'));
         else if (pts.length < 2) chart.replaceChildren(empty('Not enough history yet', `Only ${all.length} snapshot${all.length === 1 ? '' : 's'} so far (since ${dlabel(all[0].d)}). The chart appears once there are two or more days.`));
