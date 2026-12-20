@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WarEra Analyzer</title>
+<meta name="description" content="Combat damage calculator and gear optimizer for WarEra">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111827'/%3E%3Cpath d='M8 22L16 8l8 14h-5l-3-6-3 6z' fill='%23fbbf24'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="bg" aria-hidden="true"></canvas>
+<div class="aurora" aria-hidden="true"></div>
+
+<div id="resume" class="resume"><div class="rspin"></div><p>Signing you in…</p></div>
+<main id="login" class="login" hidden>
+  <form id="loginForm" class="login-card" autocomplete="off" novalidate>
+    <div class="logo"><span>⚔</span></div>
+    <h1>WarEra <em>Analyzer</em></h1>
+    <p class="sub">Combat damage &amp; smart gear optimizer</p>
+    <label class="field"><span>WarEra Username</span>
+      <input id="username" name="username" type="text" placeholder="Your in-game name" required spellcheck="false" autocapitalize="off">
+    </label>
+    <label class="field"><span>API Token</span>
+      <div class="pw"><input id="token" name="token" type="password" placeholder="Paste your API token" required spellcheck="false">
+      <button type="button" id="toggleToken" class="ghost" aria-label="Show or hide token">👁</button></div>
+    </label>
+    <button id="loginBtn" class="primary" type="submit"><span class="label">Continue</span><span class="spinner" hidden></span></button>
+    <div id="loginError" class="error" role="alert" hidden></div>
+    <p class="note">🔒 Read-only. Your token never reaches the browser. If you keep me signed in, it is stored encrypted on the server and deleted when you log out.</p>
+  </form>
+</main>
+
+<main id="verify" class="login" hidden>
+  <div class="login-card vcard">
+    <div class="vuser"><div class="avatar" id="vAvatar" style="width:56px;height:56px;font-size:24px;border-radius:16px"></div><div><b id="vName"></b><span>Step 2 of 2 · prove this account is yours</span></div></div>
+    <ol class="vsteps">
+      <li>Open WarEra and rename <b>any one of your companies</b> to the code below (exactly, capital letters).</li>
+      <li>Come back here and press <b>Verify</b>.</li>
+      <li>Afterwards you can rename the company back.</li>
+    </ol>
+    <div id="vCode" class="code" aria-live="polite"></div>
+    <div class="vtimer">Code expires in <b id="vTime"></b></div>
+    <button id="verifyBtn" class="primary" type="button"><span class="label">Verify</span><span class="spinner" hidden></span></button>
+    <div class="vrow"><button id="copyCode" class="ghost" type="button">Copy code</button><button id="newCode" class="ghost" type="button">New code</button><button id="vBack" class="ghost" type="button">Back</button></div>
+    <div id="verifyError" class="error" role="alert" hidden></div>
+  </div>
+</main>
+
+<div id="app" class="app" hidden>
+  <header class="top">
+    <div class="brand"><span class="bolt">⚔</span> WarEra <em>Analyzer</em></div>
+    <nav id="nav" aria-label="Sections">
+      <a href="#sec-overview">Overview</a><a href="#sec-stats">Stats</a><a href="#sec-rank">Damage</a><a href="#sec-mu">Unit</a><a href="#sec-country">Country</a><a href="#sec-combat">Combat</a><a href="#sec-gear">Gear</a>
+      <a href="#sec-compare">Compare</a><a href="#sec-catalog">Catalog</a><a href="#sec-diag">Diagnostics</a>
+    </nav>
+    <span id="roleBadge" class="role" hidden></span><button id="adminBtn" class="ghost adminbtn" type="button" hidden>👑 Admin Panel</button><button id="logout" class="ghost">Log out</button>
+  </header>
+  <div id="warnings"></div>
+  <div id="content"></div>
+  <div id="adminView" hidden></div>
+  <footer>Read-only analysis. Damage values are estimates unless marked Verified.</footer>
+</div>
+
+<div id="splash" class="splash" hidden role="dialog" aria-label="Founder">
+  <div class="rays" aria-hidden="true"></div>
+  <div class="scard"><div class="crown">👑</div><div class="stitle">FOUNDER</div><p>Welcome, <b id="splName"></b></p><div class="schips"><span>Highest role</span><span>Cannot be banned</span><span>Cannot be removed</span></div><small>click to continue</small></div>
+</div>
+<div id="tip" class="tip" role="tooltip" aria-hidden="true"></div>
+<div id="toast" class="toast" role="status"></div>
+<script src="engine.js"></script>
+<script src="stats.js"></script>
+<script src="notify.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
