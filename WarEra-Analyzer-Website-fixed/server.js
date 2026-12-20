@@ -319,6 +319,36 @@ function readBody(req) {
 
 const SECURITY_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'" };
 
+
+/* ---- Discord notifications. The webhook URL is a secret: stored encrypted, never sent back to the browser or logged. ---- */
+const WEBHOOK_RE = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/webhooks\/\d{15,25}\/[\w-]{20,120}$/;
+const WH_KEY = 'cfg:webhook';
+async function getWebhook() { const r = await kv.get(WH_KEY); if (!r || !r.enc) return null; try { return decrypt(r.enc); } catch (_) { return null; } }
+const maskWebhook = (u) => { const m = /\/webhooks\/(\d+)\//.exec(u || ''); return m ? 'discord.com/api/webhooks/' + m[1] + '/••••••••' : null; };
+const clip = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+let postWebhook = async (url, payload) => { // errors never include the URL
+  let r; try { r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(5000) }); } catch (_) { throw new Error('Could not reach Discord.'); }
+  if (!r.ok) throw new Error('Discord rejected the webhook (HTTP ' + r.status + ').');
+};
+let nextDeployCheck = 0;
+/* Runs on the first request after each production deployment: posts "Website updated" once per deployment (setnx guards against duplicates). */
+async function notifyDeployOnce() {
+  const id = process.env.VERCEL_DEPLOYMENT_ID || process.env.DEPLOY_ID_FOR_TESTS;
+  if (!id || Date.now() < nextDeployCheck) return;
+  if (process.env.VERCEL && process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') { nextDeployCheck = Infinity; return; }
+  try {
+    const url = await getWebhook();
+    if (!url) { nextDeployCheck = Date.now() + 60000; return; } // not configured yet: look again in a minute
+    nextDeployCheck = Infinity;
+    if (!(await kv.setnx('deploy:' + id, Date.now()))) return;
+    const e = process.env, sha = String(e.VERCEL_GIT_COMMIT_SHA || '').slice(0, 7);
+    await postWebhook(url, { username: 'WarEra Analyzer', allowed_mentions: { parse: [] }, embeds: [{ title: '🚀 Website updated', color: 0xF5A000,
+      description: clip(e.VERCEL_GIT_COMMIT_MESSAGE || 'A new version was deployed.', 300),
+      fields: [sha ? { name: 'Commit', value: '`' + sha + '`', inline: true } : null, e.VERCEL_GIT_COMMIT_REF ? { name: 'Branch', value: clip(e.VERCEL_GIT_COMMIT_REF, 60), inline: true } : null, { name: 'Status', value: 'Live ✅', inline: true }].filter(Boolean),
+      timestamp: new Date().toISOString() }] });
+  } catch (err) { nextDeployCheck = Date.now() + 300000; console.error('Deploy notification failed:', err && err.message); }
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   { // Vercel/proxies can change the path or turn POST into GET: the page states the real route and method in headers
@@ -326,6 +356,7 @@ async function handle(req, res) {
     if (/^\/api\/[a-z0-9\/-]+$/i.test(hr)) { url.pathname = hr; if (hm === 'GET' || hm === 'POST') req.method = hm; }
   }
   for (const k of Object.keys(SECURITY_HEADERS)) res.setHeader(k, SECURITY_HEADERS[k]);
+  if (kv.remote || process.env.DEPLOY_ID_FOR_TESTS) await notifyDeployOnce();
   try {
     const fail = (e) => {
       if (e instanceof ApiError) return send(res, e.kind === 'user_not_found' ? 404 : (e.status && e.status < 600 ? e.status : (e.kind === 'network' ? 502 : 400)), { ok: false, kind: e.kind, message: e.message });
@@ -445,6 +476,28 @@ async function handle(req, res) {
           } catch (e) { return send(res, e.code === 'missing' ? 404 : 403, { ok: false, kind: 'forbidden', message: e.message }); }
           return send(res, 200, { ok: true, members: await store.listUsers() });
         }
+        if (url.pathname === '/api/admin/webhook') {
+          if (!founder) return send(res, 403, { ok: false, kind: 'forbidden', message: 'Only the founder can manage the Discord webhook.' });
+          const cur = await getWebhook();
+          if (req.method === 'GET') return send(res, 200, { ok: true, configured: !!cur, hint: cur ? maskWebhook(cur) : null });
+          if (req.method === 'POST') {
+            const b = await readBody(req);
+            if (b.action === 'set') {
+              const u = String(b.url || '').trim();
+              if (!WEBHOOK_RE.test(u)) return send(res, 400, { ok: false, kind: 'bad_input', message: 'That is not a valid Discord webhook link (https://discord.com/api/webhooks/…).' });
+              await kv.set(WH_KEY, { enc: encrypt(u), at: Date.now() }); nextDeployCheck = 0;
+              return send(res, 200, { ok: true, configured: true, hint: maskWebhook(u) });
+            }
+            if (b.action === 'clear') { await kv.del(WH_KEY); return send(res, 200, { ok: true, configured: false, hint: null }); }
+            if (b.action === 'test') {
+              if (!cur) return send(res, 400, { ok: false, kind: 'bad_input', message: 'Save a webhook link first.' });
+              try { await postWebhook(cur, { username: 'WarEra Analyzer', allowed_mentions: { parse: [] }, embeds: [{ title: '✅ Webhook connected', description: 'Update notifications will be posted here automatically.', color: 0x3DDC97, timestamp: new Date().toISOString() }] }); }
+              catch (e) { return send(res, 502, { ok: false, kind: 'network', message: e.message }); }
+              return send(res, 200, { ok: true, configured: true, hint: maskWebhook(cur) });
+            }
+            return send(res, 400, { ok: false, kind: 'bad_input', message: 'Unknown action.' });
+          }
+        }
         return send(res, 404, { ok: false, kind: 'not_found', message: 'Unknown admin endpoint.' });
       } catch (e) { return fail(e); }
     }
@@ -472,4 +525,4 @@ if (require.main === module) {
   const stop = () => server.close(() => process.exit(0));
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
 }
-module.exports = { server, handle, loadAccount, resolveUser, trpc, ApiError, classify, store, kv };
+module.exports = { _setWebhookPoster: (f) => { postWebhook = f; }, _resetDeployCheck: () => { nextDeployCheck = 0; }, server, handle, loadAccount, resolveUser, trpc, ApiError, classify, store, kv };
