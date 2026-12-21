@@ -331,6 +331,7 @@ let postWebhook = async (url, payload) => { // errors never include the URL
   if (!r.ok) throw new Error('Discord rejected the webhook (HTTP ' + r.status + ').');
 };
 let nextDeployCheck = 0;
+const optLoadAt = new Map(); // per-user cooldown for /api/optimizer/load
 /* Runs on the first request after each production deployment: posts "Website updated" once per deployment (setnx guards against duplicates). */
 async function notifyDeployOnce() {
   const id = process.env.VERCEL_DEPLOYMENT_ID || process.env.DEPLOY_ID_FOR_TESTS;
@@ -438,6 +439,17 @@ async function handle(req, res) {
       try { const full = await trpc('user.getUserById', { userId: g.sess.userId }, g.sess.token, [], 'Profile'); list = (await store.recordSnapshot(g.sess.userId, full)).list; }
       catch (e) { if (e && e.kind === 'invalid_token') return fail(e); warning = 'Could not refresh today\'s snapshot: ' + (e && e.message ? e.message : 'unknown error'); list = await store.getSnapshots(g.sess.userId); }
       return send(res, 200, { ok: true, today: new Date().toISOString().slice(0, 10), snapshots: list, warning });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/optimizer/load') { // read-only: public game data of one player, for the Combat Optimizer
+      const g = await gate(req, res); if (!g) return;
+      const last = optLoadAt.get(g.sess.userId) || 0; if (Date.now() - last < 3000) return send(res, 429, { ok: false, kind: 'rate_limited', message: 'Wait a few seconds before loading again.' });
+      optLoadAt.set(g.sess.userId, Date.now()); if (optLoadAt.size > 2000) optLoadAt.clear();
+      const b = await readBody(req); const uname = String(b.username || '').trim() || g.sess.username;
+      try {
+        const full = await resolveUser(uname, g.sess.token, []);
+        const d = await loadAccount(full, g.sess.token, []);
+        return send(res, 200, { ok: true, data: { user: d.user, equipment: d.equipment, prices: d.prices, candidates: d.candidates, bonuses: d.bonuses, mu: d.mu, metaFor: d.metaFor, warnings: d.warnings } });
+      } catch (e) { return fail(e); }
     }
     if (req.method === 'POST' && url.pathname === '/api/mu') {
       const g = await gate(req, res); if (!g) return;
