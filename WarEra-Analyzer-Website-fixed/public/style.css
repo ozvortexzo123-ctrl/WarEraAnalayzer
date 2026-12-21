@@ -359,3 +359,17 @@ body.noscroll{overflow:hidden}
 .sd-skel .a{height:12px;width:30%}.sd-skel .b{height:34px;width:45%}.sd-skel .c{height:170px}
 @keyframes sdsk{to{background-position:-200% 0}}
 @media(prefers-reduced-motion:reduce){.sd-bar,.sd-area,.sd-swap,.sd-skel .sk{animation:none}.sd-seg{transition:none}}
+
+/* Equipment: only "Current equipment", as a compact row of small squares (the recommended-build panel is hidden) */
+#sec-gear .gear-wrap{grid-template-columns:1fr}
+#sec-gear .gear-wrap>.panel:nth-child(2){display:none}
+#sec-gear .gear-wrap>.panel{padding:16px}
+#sec-gear .gear-grid{grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+#sec-gear .slot{aspect-ratio:1/1;padding:8px;border-radius:14px}
+#sec-gear .slot .sl{font-size:9.5px;letter-spacing:1px}
+#sec-gear .slot .nm{font-size:11px}
+#sec-gear .slot .ms,#sec-gear .slot .pr{font-size:10.5px}
+#sec-gear .slot .tag{top:6px;right:6px;font-size:8.5px;padding:1px 6px}
+#sec-gear .slot .img img{max-width:70%}
+@media(max-width:900px){#sec-gear .gear-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:480px){#sec-gear .gear-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
