@@ -349,7 +349,7 @@
 
       function renderResult(r) {
         if (!r.ok) { say(r.message, 'bad'); const why = P && P.info ? h('details', { open: true }, h('summary', { text: 'What the game API returned' }), h('div', { class: 'co-note', text: `Equipment slots read: ${P.info.equipKeys.length ? P.info.equipKeys.join(', ') : 'none'} · priced market items: ${P.info.priced} · equipment candidates found: ${P.info.candidates}` }),
-          (P.info.diag || []).filter((x) => !x.ok).map((x) => h('div', { class: 'co-runner', text: `✗ ${x.name}${x.status ? ' (HTTP ' + x.status + ')' : ''}: ${x.error || 'failed'}` })), (P.info.warnings || []).map((w) => h('div', { class: 'co-runner', text: '⚠ ' + w }))) : null;
+          (P.info.diag || []).filter((x) => !x.ok || /^Shape/.test(x.name)).map((x) => h('div', { class: 'co-runner', text: /^Shape/.test(x.name) ? `ℹ ${x.name}: ${x.note || ''}` : `✗ ${x.name}${x.status ? ' (HTTP ' + x.status + ')' : ''}: ${x.error || 'failed'}` })), (P.info.warnings || []).map((w) => h('div', { class: 'co-runner', text: '⚠ ' + w }))) : null;
         const rj = r.rejected ? Object.entries(r.rejected).filter(([, v]) => v).map(([k, v]) => `${v} builds blocked by ${({ money: 'Money Limit', per1k: 'Max Cost Per 1K', profit: 'Profit / Cost', sets: 'Max Equipment Sets' })[k]}`) : []; resultBox.replaceChildren(h('div', { class: 'co-panel bad' }, h('b', { text: r.message }), rj.length ? h('p', { text: rj.join(' · ') + ' (of ' + r.combos + ' gear combinations).' }) : null, why)); return; }
         const b = r.best, m = b.m; say('✓ Search finished', 'ok');
         const OBJ = { damage: 'Max Damage', profit: 'Max Profit', value: 'Max Value', loot: 'Max Loot' };
