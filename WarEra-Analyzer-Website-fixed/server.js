@@ -448,7 +448,7 @@ async function handle(req, res) {
       try {
         const full = await resolveUser(uname, g.sess.token, []);
         const d = await loadAccount(full, g.sess.token, []);
-        return send(res, 200, { ok: true, data: { user: d.user, equipment: d.equipment, prices: d.prices, candidates: d.candidates, bonuses: d.bonuses, mu: d.mu, metaFor: d.metaFor, warnings: d.warnings } });
+        return send(res, 200, { ok: true, data: { user: d.user, equipment: d.equipment, prices: d.prices, candidates: d.candidates, bonuses: d.bonuses, mu: d.mu, metaFor: d.metaFor, warnings: d.warnings, diag: (d.diagnostics || []).map((x) => ({ name: x.name, ok: !!x.ok, status: x.status === undefined ? null : x.status, error: x.error ? String(x.error).slice(0, 200) : null, note: x.note ? String(x.note).slice(0, 120) : null })) } });
       } catch (e) { return fail(e); }
     }
     if (req.method === 'POST' && url.pathname === '/api/mu') {
