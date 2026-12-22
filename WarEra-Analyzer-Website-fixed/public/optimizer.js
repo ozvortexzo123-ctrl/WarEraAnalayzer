@@ -318,7 +318,7 @@
       const loadBtn = h('button', { type: 'button', class: 'co-btn sm', text: 'LOAD', onclick: async () => {
         loadBtn.disabled = true; say('Loading player…'); const j = await call('/api/optimizer/load', { username: userIn.value.trim() }); loadBtn.disabled = false;
         if (!j.ok) return say(j.message || 'Could not load the player.', 'bad');
-        P = prepare(j.data); loadedName = (j.data.user && j.data.user.username) || userIn.value.trim(); auto.clear();
+        P = prepare(j.data); P.info = { diag: j.data.diag || [], warnings: j.data.warnings || [], equipKeys: Object.keys(j.data.equipment || {}), candidates: (j.data.candidates || []).length, priced: Object.keys(j.data.prices || {}).length }; loadedName = (j.data.user && j.data.user.username) || userIn.value.trim(); auto.clear();
         if (P.level !== null) { S.level = P.level; auto.add('level'); } if (P.rank !== null) { S.rankPct = P.rank; auto.add('rankPct'); } if (P.sp !== null) { S.spAvailable = P.sp; }
         paintCosts(); paintBonus(); buildForms();
         say(`✓ ${loadedName} loaded`, 'ok'); status.title = `Skills: ${Object.keys(P.skills).length}, equipment slots: ${Object.keys(P.current).length}, market candidates: ${WE.SLOTS.reduce((a, s) => a + P.cands[s].length, 0)}` + (j.data.warnings && j.data.warnings.length ? ' · ' + j.data.warnings.slice(0, 2).join(' · ') : '');
@@ -348,7 +348,9 @@
       } });
 
       function renderResult(r) {
-        if (!r.ok) { say(r.message, 'bad'); const rj = r.rejected ? Object.entries(r.rejected).filter(([, v]) => v).map(([k, v]) => `${v} builds blocked by ${({ money: 'Money Limit', per1k: 'Max Cost Per 1K', profit: 'Profit / Cost', sets: 'Max Equipment Sets' })[k]}`) : []; resultBox.replaceChildren(h('div', { class: 'co-panel bad' }, h('b', { text: r.message }), rj.length ? h('p', { text: rj.join(' · ') + ' (of ' + r.combos + ' gear combinations).' }) : null)); return; }
+        if (!r.ok) { say(r.message, 'bad'); const why = P && P.info ? h('details', { open: true }, h('summary', { text: 'What the game API returned' }), h('div', { class: 'co-note', text: `Equipment slots read: ${P.info.equipKeys.length ? P.info.equipKeys.join(', ') : 'none'} · priced market items: ${P.info.priced} · equipment candidates found: ${P.info.candidates}` }),
+          (P.info.diag || []).filter((x) => !x.ok).map((x) => h('div', { class: 'co-runner', text: `✗ ${x.name}${x.status ? ' (HTTP ' + x.status + ')' : ''}: ${x.error || 'failed'}` })), (P.info.warnings || []).map((w) => h('div', { class: 'co-runner', text: '⚠ ' + w }))) : null;
+        const rj = r.rejected ? Object.entries(r.rejected).filter(([, v]) => v).map(([k, v]) => `${v} builds blocked by ${({ money: 'Money Limit', per1k: 'Max Cost Per 1K', profit: 'Profit / Cost', sets: 'Max Equipment Sets' })[k]}`) : []; resultBox.replaceChildren(h('div', { class: 'co-panel bad' }, h('b', { text: r.message }), rj.length ? h('p', { text: rj.join(' · ') + ' (of ' + r.combos + ' gear combinations).' }) : null, why)); return; }
         const b = r.best, m = b.m; say('✓ Search finished', 'ok');
         const OBJ = { damage: 'Max Damage', profit: 'Max Profit', value: 'Max Value', loot: 'Max Loot' };
         const income = n0(S.econ.company, 0) + n0(S.econ.workers, 0);
