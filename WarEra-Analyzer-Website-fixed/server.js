@@ -170,16 +170,61 @@ async function resolveUser(username, token, diag) {
   throw new ApiError('user_not_found', `The search worked (HTTP OK, ${ids.length} partial matches) but no account is named exactly "${uname}".`);
 }
 
+
+/* Shape summary for diagnostics: keys and types only (short code-like strings shown), never tokens. */
+function shapeOf(o, maxD, d) {
+  d = d || 0; if (o === null || o === undefined) return String(o);
+  if (typeof o === 'string') return /^[0-9a-f]{24}$/i.test(o) ? 'id' : (o.length <= 20 ? JSON.stringify(o) : 'str');
+  if (typeof o !== 'object') return typeof o === 'number' ? 'num' : typeof o;
+  if (Array.isArray(o)) return d >= maxD ? '[…]' : `[${o.length}${o.length ? ' of ' + shapeOf(o[0], maxD, d + 1) : ''}]`;
+  const ks = Object.keys(o); if (d >= maxD) return '{…}';
+  return '{' + ks.slice(0, 16).map((k) => k + ':' + shapeOf(o[k], maxD, d + 1)).join(',') + (ks.length > 16 ? ',…+' + (ks.length - 16) : '') + '}';
+}
+const EQ_SLOTS = ['weapon', 'helmet', 'chest', 'pants', 'gloves', 'boots'];
+/* The equipment response shape is not documented: accept {slot:item}, {equipment:{...}}, {items:[...]}, or an array of items. */
+function normalizeEquipment(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  const slotOf = (it, hint) => {
+    const cand = [hint, it.slot, it.slotName, it.type, it.itemType, it.equipmentType, it.category].filter((x) => typeof x === 'string').map((x) => x.toLowerCase());
+    for (const c of cand) { const m = EQ_SLOTS.find((s) => c === s || c.startsWith(s)); if (m) return m; if (/glove/.test(c)) return 'gloves'; if (/boot/.test(c)) return 'boots'; if (/leg|pant/.test(c)) return 'pants'; if (/body|chest|armor|armour|vest/.test(c)) return 'chest'; if (/head|helm/.test(c)) return 'helmet'; }
+    const code = typeof it.code === 'string' ? it.code : (typeof it.itemCode === 'string' ? it.itemCode : '');
+    const m = /^(helmet|chest|pants|gloves|boots)/i.exec(code); if (m) return m[1].toLowerCase();
+    if (it.skills && typeof it.skills === 'object' && it.skills.attack !== undefined) return 'weapon';
+    return null;
+  };
+  const take = (it, hint) => {
+    if (!it || typeof it !== 'object' || Array.isArray(it)) return;
+    const code = typeof it.code === 'string' ? it.code : (typeof it.itemCode === 'string' ? it.itemCode : null);
+    if (!code) return; const slot = slotOf(it, hint); if (!slot || out[slot]) return;
+    out[slot] = it.code ? it : Object.assign({}, it, { code });
+  };
+  (function walk(o, d, hint) {
+    if (!o || typeof o !== 'object' || d > 4) return;
+    if (Array.isArray(o)) { o.forEach((x) => { take(x, null); walk(x, d + 1, null); }); return; }
+    for (const k of Object.keys(o)) {
+      const v = o[k]; if (!v || typeof v !== 'object') continue;
+      if (EQ_SLOTS.includes(k.toLowerCase()) && !Array.isArray(v)) { take(v, k.toLowerCase()); if (v.item && typeof v.item === 'object') take(v.item, k.toLowerCase()); }
+      walk(v, d + 1, k);
+    }
+  })(raw, 0, null);
+  return Object.keys(out).length ? out : null;
+}
+
 async function loadAccount(user, token, diag) {
   diag = diag || []; const warnings = [];
 
   const settle = async (p, label, fallback) => { try { return await p(); } catch (e) { warnings.push(`${label}: ${e.message}`); return fallback; } };
-  const [full, equipment, config, prices] = await Promise.all([
+  const [full, equipmentRaw, config, prices] = await Promise.all([
     settle(() => trpc('user.getUserById', { userId: user._id }, token, diag, 'Skills / full profile'), 'Full profile', user),
     settle(() => trpc('inventory.fetchCurrentEquipment', { userId: user._id }, token, diag, 'Equipment'), 'Equipment', null),
     settle(() => trpc('gameConfig.getGameConfig', undefined, token, diag, 'Item catalog / config'), 'Game config', {}),
     settle(() => trpc('itemTrading.getPrices', undefined, token, diag, 'Market prices'), 'Prices', {})
   ]);
+  const equipment = normalizeEquipment(equipmentRaw) || (equipmentRaw && typeof equipmentRaw === 'object' && EQ_SLOTS.some((k) => equipmentRaw[k]) ? equipmentRaw : null);
+  diag.push({ name: 'Shape: equipment response', ok: true, status: 200, note: shapeOf(equipmentRaw, 4) + (equipment ? ' -> slots: ' + Object.keys(equipment).join(',') : ' -> no slots recognised') });
+  diag.push({ name: 'Shape: user fields', ok: true, status: 200, note: Object.keys((full && typeof full === 'object' ? full : {})).filter((k) => !/token|password|email|secret/i.test(k)).slice(0, 40).join(',') + (full && full.equipment !== undefined ? ' | user.equipment=' + shapeOf(full.equipment, 3) : '') });
+  diag.push({ name: 'Shape: game config', ok: true, status: 200, note: shapeOf(config, 2) });
   const country = user.country ? await settle(() => trpc('country.getCountryById', { countryId: user.country }, token, diag, 'Country information'), 'Country', null) : null;
 
   const bonuses = user.country ? await settle(() => trpc('country.getStrategicResourceBonuses', { countryId: user.country }, token, diag, 'Country combat bonuses'), 'Country bonuses', null) : null;
@@ -475,7 +520,7 @@ async function handle(req, res) {
       try {
         const full = await resolveUser(uname, g.sess.token, []);
         const d = await loadAccount(full, g.sess.token, []);
-        return send(res, 200, { ok: true, data: { user: d.user, equipment: d.equipment, prices: d.prices, candidates: d.candidates, bonuses: d.bonuses, mu: d.mu, metaFor: d.metaFor, warnings: d.warnings, diag: (d.diagnostics || []).map((x) => ({ name: x.name, ok: !!x.ok, status: x.status === undefined ? null : x.status, error: x.error ? String(x.error).slice(0, 200) : null, note: x.note ? String(x.note).slice(0, 120) : null })) } });
+        return send(res, 200, { ok: true, data: { user: d.user, equipment: d.equipment, prices: d.prices, candidates: d.candidates, bonuses: d.bonuses, mu: d.mu, metaFor: d.metaFor, warnings: d.warnings, diag: (d.diagnostics || []).map((x) => ({ name: x.name, ok: !!x.ok, status: x.status === undefined ? null : x.status, error: x.error ? String(x.error).slice(0, 200) : null, note: x.note ? String(x.note).slice(0, /^Shape/.test(x.name) ? 600 : 160) : null })) } });
       } catch (e) { return fail(e); }
     }
     if (req.method === 'POST' && url.pathname === '/api/mu') {
@@ -564,4 +609,4 @@ if (require.main === module) {
   const stop = () => server.close(() => process.exit(0));
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
 }
-module.exports = { _setWebhookPoster: (f) => { postWebhook = f; }, _resetDeployCheck: () => { nextDeployCheck = 0; }, server, handle, loadAccount, resolveUser, trpc, ApiError, classify, store, kv };
+module.exports = { _normalizeEquipment: normalizeEquipment, _setWebhookPoster: (f) => { postWebhook = f; }, _resetDeployCheck: () => { nextDeployCheck = 0; }, server, handle, loadAccount, resolveUser, trpc, ApiError, classify, store, kv };
