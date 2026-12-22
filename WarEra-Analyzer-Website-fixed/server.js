@@ -203,22 +203,49 @@ async function loadAccount(user, token, diag) {
   const imageTemplate = sampleCode && !process.env.WARERA_SKIP_IMAGE_PROBE ? await probeImages(sampleCode) : null;
   diag.push({ name: 'Item images', procedure: 'image URL probe', status: imageTemplate ? 200 : null, ok: !!imageTemplate, parsed: true, error: imageTemplate ? null : 'No official image URL pattern responded; generic icons are shown.', missing: [], note: imageTemplate || '' });
 
-  // candidates: every priced code. Probe stats with getEquipmentAvgByCode (average rolled stats).
-  const codes = Object.keys(prices || {});
-  const slotCodes = codes.filter((c) => SLOT_RE.test(c));
-  const probe = codes.filter((c) => !SLOT_RE.test(c) && !/ammo|case|fish|steak|bread|cocain|coca|oil|petrol|iron|lead|steel|wood|paper|grain|limestone|concrete|scraps|livestock|cooked|box/i.test(c)).slice(0, 40);
-  const candidates = [];
-  await pool(slotCodes.concat(probe), 8, async (code) => {
+  // candidates. itemTrading.getPrices only lists commodities (no equipment), so equipment codes come from the game
+  // config + the player's own gear, stats from getEquipmentAvgByCode and the price from the cheapest sell order.
+  const NAMEY = /^[a-z][A-Za-z0-9]{2,30}$/, EQ_HINT = /helmet|chest|pants|gloves|boots|knife|gun|rifle|sniper|tank|jet|pistol|sword|weapon|armor|vest|shield/i, COMMODITY = /ammo|case|fish|steak|bread|cocain|coca|oil|petrol|iron|lead|steel|wood|paper|grain|limestone|concrete|scraps|livestock|cooked|box|pill|food/i;
+  const found = new Set();
+  (function walk(o, d) {
+    if (!o || typeof o !== 'object' || d > 6) return;
+    if (Array.isArray(o)) { o.forEach((x) => walk(x, d + 1)); return; }
+    if (typeof o.code === 'string' && NAMEY.test(o.code)) found.add(o.code);
+    for (const k of Object.keys(o)) { const v = o[k]; if (NAMEY.test(k) && v && typeof v === 'object' && !Array.isArray(v) && (v.rarity || v.code || v.image || v.skills || v.type)) found.add(k); walk(v, d + 1); }
+  })(config, 0);
+  for (const it of Object.values(equipment || {})) if (it && typeof it.code === 'string') found.add(it.code);
+  for (const c of Object.keys(prices || {})) if (EQ_HINT.test(c) || SLOT_RE.test(c)) found.add(c);
+  const priceKeys = new Set(Object.keys(prices || {}).filter((c) => !EQ_HINT.test(c) && !SLOT_RE.test(c)));
+  const own = new Set(Object.values(equipment || {}).map((it) => it && it.code).filter(Boolean));
+  const universe = [...found].filter((c) => own.has(c) || (!priceKeys.has(c) && !COMMODITY.test(c)));
+  universe.sort((x, y) => (own.has(y) - own.has(x)) || (EQ_HINT.test(y) - EQ_HINT.test(x)) || (x < y ? -1 : 1));
+  const probeList = universe.slice(0, 60);
+  const candidates = []; const failNote = {}; let probeErr = null; const deadline = Date.now() + 7000;
+  await pool(probeList, 8, async (code) => {
+    if (Date.now() > deadline) { failNote.timeout = (failNote.timeout || 0) + 1; return; }
     try {
       const avg = await trpc('gameStat.getEquipmentAvgByCode', { itemCode: code }, token, [], 'Candidate ' + code);
       const skills = (avg && (avg.skills || avg)) || {};
       const clean = {}; for (const k of Object.keys(skills)) if (typeof skills[k] === 'number') clean[k] = skills[k];
-      if (!Object.keys(clean).length) return;
-      candidates.push({ code, skills: clean, price: prices[code], meta: findMeta(config, code), estimated: true });
-    } catch (_) { /* a code that is not equipment answers an error; skip silently but count */ }
+      if (!Object.keys(clean).length) { failNote.nostats = (failNote.nostats || 0) + 1; return; }
+      candidates.push({ code, skills: clean, price: Number.isFinite(prices && prices[code]) ? prices[code] : null, meta: findMeta(config, code), estimated: true });
+    } catch (e) { failNote.errors = (failNote.errors || 0) + 1; if (!probeErr) probeErr = String(e && e.message || e).slice(0, 120); }
   });
-  diag.push({ name: 'Candidate stats', procedure: 'gameStat.getEquipmentAvgByCode', status: 200, ok: candidates.length > 0, parsed: true, error: candidates.length ? null : 'No equipment candidates resolved', missing: [], note: `${candidates.length} of ${slotCodes.length + probe.length} probed codes are equipment` });
+  // price = cheapest sell order (market is per item, not part of getPrices)
+  let priced = 0;
+  await pool(candidates.filter((c) => c.price == null), 8, async (c) => {
+    if (Date.now() > deadline + 2500) return;
+    try {
+      const o = await trpc('tradingOrder.getTopOrders', { itemCode: c.code }, token, [], 'Orders ' + c.code);
+      const sells = (o && Array.isArray(o.sellOrders) ? o.sellOrders : []).map((x) => x && x.price).filter((n) => Number.isFinite(n) && n > 0);
+      if (sells.length) { c.price = Math.min(...sells); priced++; }
+    } catch (_) { /* no orders for this item */ }
+  });
+  for (const c of candidates) if (c.price != null && prices && prices[c.code] === undefined) prices[c.code] = c.price;
+  const note = `${candidates.length} of ${probeList.length} probed codes are equipment (${priced} priced from the market, ${universe.length} codes found in config)` + (probeErr ? `; first error: ${probeErr}` : '') + (failNote.nostats ? `; ${failNote.nostats} had no stats` : '') + (failNote.timeout ? `; ${failNote.timeout} skipped (time)` : '');
+  diag.push({ name: 'Candidate stats', procedure: 'gameStat.getEquipmentAvgByCode', status: 200, ok: candidates.length > 0, parsed: true, error: candidates.length ? null : 'No equipment candidates resolved', missing: [], note });
   if (!candidates.length) warnings.push('No market candidates could be resolved, so the optimizer cannot suggest purchases.');
+  else if (!candidates.some((c) => c.price != null)) warnings.push('Equipment stats were found but no market price for them, so purchases cannot be costed.');
 
   const metaFor = {};
   for (const slot of Object.keys(equipment || {})) { const it = equipment[slot]; if (it && it.code) { try { metaFor[it.code] = findMeta(config, it.code); } catch (_) { metaFor[it.code] = {}; } } }
